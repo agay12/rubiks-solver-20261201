@@ -7,6 +7,10 @@
 // are different: the same node budget spread over orientations samples far more short solutions
 // than one search of equal size. The inverse cube works the same way for the other direction.
 //
+// Then a second, larger round for cubes still at 19 moves or more: the same twelve searches with
+// the length bound pulled to one under the best so far, which spends their nodes inside a tighter
+// window instead of on long answers already beaten.
+//
 // Every search is cut off by node counts only. The program reads no clock and no environment
 // besides its input and output directories, so its answers are byte-identical run to run.
 
@@ -16,8 +20,9 @@ import { Cube, moveName } from './cube.mjs';
 import { initTables, solve } from './twophase.mjs';
 import { ROTATIONS, rotateCube, phiTableFor, unrotateMoves } from './rotate.mjs';
 
-/** Search nodes per orientation per direction; the run's whole work is fixed by these counts. */
-const NODES = 1_666_667;
+/** Search nodes in the first round, and in the tightening round for cubes at 19 moves or more. */
+const NODES1 = 6_000_000;
+const NODES2 = 14_000_000;
 /** Which whole-cube orientations to search: six rotations, no two inverse to each other. */
 const PICKS = [0, 2, 6, 8, 12, 14];
 
@@ -42,26 +47,41 @@ function invCube(c: Cube): Cube {
 
 const PICKED = PICKS.map((k) => ({ perm: ROTATIONS[k], phi: phiTableFor(ROTATIONS[k]) }));
 
+/** Twelve node-budgeted searches over the picked orientations; the shortest answer, or null. */
+function round(cube: Cube, nodes: number, bound: number): number[] | null {
+  const per = Math.floor(nodes / (2 * PICKED.length));
+  let best: number[] | null = null;
+  const keep = (S: number[] | null): void => {
+    if (S !== null && (best === null || S.length < best.length)) best = S;
+  };
+  for (const { perm, phi } of PICKED) {
+    const turned = rotateCube(cube, perm);
+    const fwd = solve(turned, { maxLength: bound, nodes: per, first: false });
+    if (fwd.moves !== null) keep(unrotateMoves(fwd.moves, phi));
+    const inv = round_inv(turned, per, bound);
+    if (inv !== null) keep(unrotateMoves(inv, phi));
+  }
+  return best;
+}
+
+/** The backwards direction for one orientation: solve its inverse, then replay the answer in reverse. */
+function round_inv(turned: Cube, nodes: number, bound: number): number[] | null {
+  const r = solve(invCube(turned), { maxLength: bound, nodes, first: false });
+  return back(r.moves);
+}
+
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 initTables();
 for (const id of readdirSync(I).sort().filter((e) => /^i\d{3}$/.test(e) && lstatSync(join(I, e)).isDirectory())) {
   const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
-  let best: number[] | null = null;
-  for (const { perm, phi } of PICKED) {
-    const turned = rotateCube(cube, perm);
-    const fwd = solve(turned, { maxLength: 22, nodes: NODES, first: false });
-    if (fwd.moves !== null) {
-      const S = unrotateMoves(fwd.moves, phi);
-      if (best === null || S.length < best.length) best = S;
-    }
-    const invSolved = solve(invCube(turned), { maxLength: 22, nodes: NODES, first: false });
-    // solution of the inverse, replayed backwards with turns inverted, is a solution of the turned cube
-    const bwd = invSolved.moves === null ? null : unrotateMoves(back(invSolved.moves), phi);
-    if (bwd !== null && (best === null || bwd.length < best.length)) best = bwd;
-  }
+  let best = round(cube, NODES1, 22);
   if (best === null) best = solve(cube, { maxLength: 22, first: true }).moves;
+  else if (best.length >= 19) {
+    const tighter = round(cube, NODES2, best.length - 1);
+    if (tighter !== null && tighter.length < best.length) best = tighter;
+  }
   mkdirSync(join(O, id), { recursive: true });
   writeFileSync(join(O, id, 'solution.txt'), (best ?? []).map(moveName).join(' ') + '\n');
 }
