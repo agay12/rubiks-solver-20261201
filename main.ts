@@ -10,7 +10,7 @@
 // Every search is cut off by node counts only. The program reads no clock and no environment
 // besides its input and output directories, so its answers are byte-identical run to run.
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
 import { initTables, solve } from './twophase.mjs';
@@ -45,7 +45,7 @@ const PICKED = PICKS.map((k) => ({ perm: ROTATIONS[k], phi: phiTableFor(ROTATION
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 initTables();
-for (const id of readdirSync(I).sort()) {
+for (const id of readdirSync(I).sort().filter((e) => /^i\d{3}$/.test(e) && lstatSync(join(I, e)).isDirectory())) {
   const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
   let best: number[] | null = null;
